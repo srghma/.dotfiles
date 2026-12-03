@@ -9,8 +9,43 @@ $env.PROMPT_MULTILINE_INDICATOR = "::: "
 $env.NIXPKGS_ALLOW_UNFREE = 1
 
 if ($env.USER? == "srghma") {
-  load-env (open ~/.dotfiles/secrets/aristotle-lean-key.env | from toml)
+  load-env (open ~/.dotfiles/secrets/aristotle-lean-key.env)
 }
 
 use std/util "path add"
 path add ($nu.home-dir | path join ".dotfiles" "bin")
+
+$env.ENV_CONVERSIONS = {
+  NIX_PATH: {
+    from_string: { |s| $s | split row ":" }
+    to_string: { |v| $v | str join ":" }
+  }
+  NIX_LD_LIBRARY_PATH: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+  INFOPATH: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+  XDG_CONFIG_DIRS: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+  XDG_DATA_DIRS: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+  GIO_EXTRA_MODULES: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+  QML2_IMPORT_PATH: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+  QT_PLUGIN_PATH: {
+    from_string: { |s| $s | split row (char esep) }
+    to_string: { |v| $v | str join (char esep) }
+  }
+}

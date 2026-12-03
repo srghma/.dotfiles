@@ -1,0 +1,583 @@
+#!/usr/bin/env -S bun run
+
+// vim: set filetype=typescript :
+
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
+import { spawn } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+
+interface ProfileInfo {
+  dirName: string;
+  accountName: string;
+  installed: boolean;
+  installedId?: string;
+  installedVersion?: string;
+}
+
+interface InstallResult {
+  profile: string;
+  account: string;
+  before: string;
+  action: "refresh" | "install" | "skip";
+  status: "ok" | "error" | "skipped";
+  extensionId: string;
+  note: string;
+}
+
+function printUsage(): void {
+  console.log(`Usage: google-chrome-stable-install-extension <extension-dir> [options]
+
+Options:
+  --all      Select all profiles without interactive prompt
+  --kill     Close running Chrome (via SingletonLock PID) without prompting
+  --reopen   Relaunch google-chrome-stable after finishing (if it was closed)
+  -h, --help Show this help`);
+}
+
+// --- Parse CLI args ---
+const args = Bun.argv.slice(2);
+let flagAll = false;
+let flagKill = false;
+let flagReopen = false;
+let targetDirArg: string | undefined;
+
+for (const arg of args) {
+  if (arg === "--all") flagAll = true;
+  else if (arg === "--kill" || arg === "-y") flagKill = true;
+  else if (arg === "--reopen") flagReopen = true;
+  else if (arg === "-h" || arg === "--help") {
+    printUsage();
+    process.exit(0);
+  } else if (arg.startsWith("-")) {
+    console.error(`Unknown flag: ${arg}`);
+    printUsage();
+    process.exit(1);
+  } else if (!targetDirArg) {
+    targetDirArg = arg;
+  } else {
+    console.error(`Unexpected argument: ${arg}`);
+    process.exit(1);
+  }
+}
+
+if (!targetDirArg) {
+  console.error("Error: Missing <extension-dir> argument.");
+  printUsage();
+  process.exit(1);
+}
+
+const extDir = path.resolve(targetDirArg);
+const manifestPath = path.join(extDir, "manifest.json");
+if (!existsSync(manifestPath)) {
+  console.error(`Error: manifest.json not found in ${extDir}`);
+  process.exit(1);
+}
+
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const extName = String(manifest.name ?? path.basename(extDir));
+const extVersion = String(manifest.version ?? "unknown");
+
+const chromeDir = path.join(os.homedir(), ".config", "google-chrome");
+const localStatePath = path.join(chromeDir, "Local State");
+if (!existsSync(localStatePath)) {
+  console.error(`Error: Chrome Local State not found at ${localStatePath}`);
+  process.exit(1);
+}
+
+// --- Discover all profiles & inspect install status in parallel ---
+const localState = JSON.parse(readFileSync(localStatePath, "utf8"));
+const infoCache: Record<string, { name?: string; user_name?: string }> =
+  localState?.profile?.info_cache ?? {};
+
+const profileDirs = Object.keys(infoCache).sort((a, b) => {
+  if (a === "Default") return -1;
+  if (b === "Default") return 1;
+  return a.localeCompare(b, undefined, { numeric: true });
+});
+
+if (profileDirs.length === 0) {
+  console.error("No Chrome profiles found in Local State.");
+  process.exit(1);
+}
+
+function findUnpackedInPrefFile(
+  prefPath: string,
+  targetPath: string
+): { id: string; version?: string } | null {
+  if (!existsSync(prefPath)) return null;
+  try {
+    const data = JSON.parse(readFileSync(prefPath, "utf8"));
+    const settings: Record<string, any> = data?.extensions?.settings ?? {};
+    for (const [id, cfg] of Object.entries(settings)) {
+      if (cfg?.location === 4 && typeof cfg?.path === "string") {
+        if (path.resolve(cfg.path) === targetPath) {
+          return { id, version: cfg?.manifest?.version };
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed/partial pref file
+  }
+  return null;
+}
+
+const profiles: ProfileInfo[] = await Promise.all(
+  profileDirs.map(async (dirName) => {
+    const meta = infoCache[dirName] ?? {};
+    const accountName = meta.user_name || meta.name || dirName;
+    const profPath = path.join(chromeDir, dirName);
+
+    const found =
+      findUnpackedInPrefFile(path.join(profPath, "Preferences"), extDir) ??
+      findUnpackedInPrefFile(path.join(profPath, "Secure Preferences"), extDir);
+
+    return {
+      dirName,
+      accountName,
+      installed: found !== null,
+      installedId: found?.id,
+      installedVersion: found?.version,
+    };
+  })
+);
+
+console.log(`Extension: ${extName} (v${extVersion})`);
+console.log(`Directory: ${extDir}`);
+console.log(`Profiles found: ${profiles.length}\n`);
+
+// --- Interactive checkbox selection (if not --all) ---
+async function selectProfilesInteractively(
+  items: ProfileInfo[]
+): Promise<ProfileInfo[]> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error("Error: Not a TTY. Pass --all to install to all profiles.");
+    process.exit(1);
+  }
+
+  const selected = items.map(() => true);
+  let cursor = 0;
+  let renderedLines = 0;
+
+  const render = () => {
+    if (renderedLines > 0) {
+      process.stdout.write(`\x1b[${renderedLines}A`);
+    }
+    const lines: string[] = [
+      "Select profiles [Space: toggle, a: all/none, Enter: confirm, q: quit]:",
+    ];
+    for (let i = 0; i < items.length; i++) {
+      const p = items[i];
+      const pointer = i === cursor ? ">" : " ";
+      const box = selected[i] ? "[x]" : "[ ]";
+      const status = p.installed
+        ? `\x1b[32minstalled${p.installedVersion ? ` v${p.installedVersion}` : ""}\x1b[0m`
+        : `\x1b[90mnot installed\x1b[0m`;
+      lines.push(
+        `${pointer} ${box} ${p.dirName.padEnd(12)} ${p.accountName.padEnd(32)} (${status})`
+      );
+    }
+    for (const line of lines) {
+      process.stdout.write(`\x1b[2K${line}\n`);
+    }
+    renderedLines = lines.length;
+  };
+
+  process.stdout.write("\x1b[?25l");
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  render();
+
+  return new Promise((resolve) => {
+    const cleanup = () => {
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+      process.stdin.removeListener("data", onData);
+      process.stdout.write("\x1b[?25h");
+    };
+
+    const onData = (buf: Buffer) => {
+      const s = buf.toString("utf8");
+      if (s === "\x03" || s === "q") {
+        cleanup();
+        console.log("\nCancelled.");
+        process.exit(0);
+      } else if (s === "\r" || s === "\n") {
+        cleanup();
+        console.log("");
+        resolve(items.filter((_, idx) => selected[idx]));
+      } else if (s === "\x1b[A" || s === "k") {
+        cursor = (cursor - 1 + items.length) % items.length;
+        render();
+      } else if (s === "\x1b[B" || s === "j") {
+        cursor = (cursor + 1) % items.length;
+        render();
+      } else if (s === " ") {
+        selected[cursor] = !selected[cursor];
+        render();
+      } else if (s === "a") {
+        const allSelected = selected.every(Boolean);
+        for (let i = 0; i < selected.length; i++) selected[i] = !allSelected;
+        render();
+      }
+    };
+
+    process.stdin.on("data", onData);
+  });
+}
+
+const selectedProfiles = flagAll
+  ? profiles
+  : await selectProfilesInteractively(profiles);
+
+if (selectedProfiles.length === 0) {
+  console.log("No profiles selected. Exiting.");
+  process.exit(0);
+}
+
+// --- Handle Chrome SingletonLock ---
+const singletonLockPath = path.join(chromeDir, "SingletonLock");
+
+function hasSingletonLock(): boolean {
+  try {
+    lstatSync(singletonLockPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getRunningChromePid(): number | null {
+  if (!hasSingletonLock()) return null;
+  try {
+    const target = readlinkSync(singletonLockPath);
+    const dashIdx = target.lastIndexOf("-");
+    if (dashIdx === -1) return null;
+    const pid = Number.parseInt(target.slice(dashIdx + 1), 10);
+    if (!Number.isFinite(pid)) return null;
+    try {
+      process.kill(pid, 0);
+      return pid;
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function promptLine(question: string): Promise<string> {
+  if (!process.stdin.isTTY) return "";
+  process.stdout.write(question);
+  return new Promise((resolve) => {
+    process.stdin.resume();
+    process.stdin.once("data", (buf) => {
+      process.stdin.pause();
+      resolve(buf.toString("utf8").trim().toLowerCase());
+    });
+  });
+}
+
+let shouldReopenChrome = flagReopen;
+const runningPid = getRunningChromePid();
+
+if (runningPid !== null) {
+  let shouldKill = flagKill;
+
+  if (!flagKill) {
+    const ans = await promptLine(
+      `Chrome is currently running (PID ${runningPid}). [r] Kill & reopen, [k] Kill only, [a] Abort (default: a): `
+    );
+    if (ans === "r" || ans === "reopen") {
+      shouldKill = true;
+      shouldReopenChrome = true;
+    } else if (ans === "k" || ans === "kill") {
+      shouldKill = true;
+    } else {
+      console.log("Aborted. Close Chrome first or rerun with --kill.");
+      process.exit(1);
+    }
+  }
+
+  if (shouldKill) {
+    console.log(`Closing Chrome (PID ${runningPid})...`);
+    try {
+      process.kill(runningPid, "SIGTERM");
+    } catch {
+      // ignore
+    }
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && hasSingletonLock()) {
+      await Bun.sleep(150);
+    }
+    if (hasSingletonLock()) {
+      if (getRunningChromePid() === null) {
+        // Process exited but left stale lock
+        try {
+          unlinkSync(singletonLockPath);
+        } catch {
+          // ignore
+        }
+      } else {
+        console.error("Timed out waiting for Chrome to close.");
+        process.exit(1);
+      }
+    }
+  }
+} else if (hasSingletonLock()) {
+  // Stale SingletonLock with dead PID
+  try {
+    unlinkSync(singletonLockPath);
+  } catch {
+    // ignore
+  }
+}
+
+// --- Load/refresh unpacked extension via CDP Extensions.loadUnpacked ---
+async function loadUnpackedForProfile(
+  prof: ProfileInfo,
+  fakeXdgDir: string
+): Promise<InstallResult> {
+  const before = prof.installed
+    ? `installed${prof.installedVersion ? ` v${prof.installedVersion}` : ""}`
+    : "not installed";
+  const action = prof.installed ? "refresh" : "install";
+
+  return new Promise((resolve) => {
+    const child = spawn(
+      "google-chrome-stable",
+      [
+        "--headless=new",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--remote-debugging-pipe",
+        "--enable-unsafe-extension-debugging",
+        `--user-data-dir=${chromeDir}`,
+        `--profile-directory=${prof.dirName}`,
+        "about:blank",
+      ],
+      {
+        env: { ...process.env, XDG_CONFIG_HOME: fakeXdgDir },
+        stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+      }
+    );
+
+    const pipeWrite = child.stdio[3] as NodeJS.WritableStream | null;
+    const pipeRead = child.stdio[4] as NodeJS.ReadableStream | null;
+
+    if (!pipeWrite || !pipeRead) {
+      child.kill("SIGKILL");
+      resolve({
+        profile: prof.dirName,
+        account: prof.accountName,
+        before,
+        action,
+        status: "error",
+        extensionId: prof.installedId ?? "-",
+        note: "Failed to open CDP pipe fds 3/4",
+      });
+      return;
+    }
+
+    let settled = false;
+    let buffer = "";
+    let stderrBuf = "";
+    let loadedExtId: string | null = null;
+    let errorNote: string | null = null;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (res: InstallResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (closeTimer) clearTimeout(closeTimer);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      if (loadedExtId !== null) {
+        finish({
+          profile: prof.dirName,
+          account: prof.accountName,
+          before,
+          action,
+          status: "ok",
+          extensionId: loadedExtId,
+          note: `v${extVersion}`,
+        });
+      } else {
+        finish({
+          profile: prof.dirName,
+          account: prof.accountName,
+          before,
+          action,
+          status: "error",
+          extensionId: prof.installedId ?? "-",
+          note: `Timeout (12s)${stderrBuf ? `: ${stderrBuf.trim().split("\n")[0]}` : ""}`,
+        });
+      }
+    }, 12000);
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBuf += chunk.toString("utf8");
+    });
+
+    pipeRead.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let nulIdx: number;
+      while ((nulIdx = buffer.indexOf("\0")) !== -1) {
+        const rawMsg = buffer.slice(0, nulIdx);
+        buffer = buffer.slice(nulIdx + 1);
+        if (!rawMsg.trim()) continue;
+        try {
+          const msg = JSON.parse(rawMsg);
+          if (msg.id === 1) {
+            if (msg.error) {
+              errorNote = msg.error.message ?? JSON.stringify(msg.error);
+              try {
+                child.kill("SIGTERM");
+              } catch {
+                // ignore
+              }
+            } else {
+              loadedExtId = String(msg.result?.id ?? prof.installedId ?? "-");
+              // Ask Chrome to flush Preferences cleanly and exit
+              try {
+                pipeWrite.write(
+                  JSON.stringify({ id: 2, method: "Browser.close" }) + "\0"
+                );
+              } catch {
+                // ignore
+              }
+              closeTimer = setTimeout(() => {
+                try {
+                  child.kill("SIGTERM");
+                } catch {
+                  // ignore
+                }
+              }, 2000);
+            }
+          }
+        } catch {
+          // Ignore non-JSON chunks
+        }
+      }
+    });
+
+    child.on("error", (err) => {
+      finish({
+        profile: prof.dirName,
+        account: prof.accountName,
+        before,
+        action,
+        status: "error",
+        extensionId: prof.installedId ?? "-",
+        note: err.message,
+      });
+    });
+
+    child.on("close", (code) => {
+      if (loadedExtId !== null) {
+        finish({
+          profile: prof.dirName,
+          account: prof.accountName,
+          before,
+          action,
+          status: "ok",
+          extensionId: loadedExtId,
+          note: `v${extVersion}`,
+        });
+      } else if (errorNote !== null) {
+        finish({
+          profile: prof.dirName,
+          account: prof.accountName,
+          before,
+          action,
+          status: "error",
+          extensionId: prof.installedId ?? "-",
+          note: errorNote,
+        });
+      } else {
+        finish({
+          profile: prof.dirName,
+          account: prof.accountName,
+          before,
+          action,
+          status: "error",
+          extensionId: prof.installedId ?? "-",
+          note: `Chrome exited (${code})${stderrBuf ? `: ${stderrBuf.trim().split("\n")[0]}` : ""}`,
+        });
+      }
+    });
+
+    const cmd = {
+      id: 1,
+      method: "Extensions.loadUnpacked",
+      params: { path: extDir },
+    };
+    pipeWrite.write(JSON.stringify(cmd) + "\0");
+  });
+}
+
+const fakeXdgDir = mkdtempSync(path.join(os.tmpdir(), "chrome-cdp-xdg-"));
+const results: InstallResult[] = [];
+try {
+  for (const prof of selectedProfiles) {
+    process.stdout.write(`Processing ${prof.dirName} (${prof.accountName})... `);
+    const res = await loadUnpackedForProfile(prof, fakeXdgDir);
+    console.log(res.status === "ok" ? `OK (${res.extensionId})` : `ERR (${res.note})`);
+    results.push(res);
+  }
+} finally {
+  rmSync(fakeXdgDir, { recursive: true, force: true });
+}
+
+// --- Print summary table ---
+console.log("\nSummary:");
+const headers = ["Profile", "Account", "Before", "Action", "Status", "Extension ID", "Note"];
+const rows = results.map((r) => [
+  r.profile,
+  r.account,
+  r.before,
+  r.action,
+  r.status,
+  r.extensionId,
+  r.note,
+]);
+
+const widths = headers.map((h, i) =>
+  Math.max(h.length, ...rows.map((row) => row[i].length))
+);
+const fmtRow = (row: string[]) =>
+  row.map((cell, i) => cell.padEnd(widths[i])).join(" | ");
+
+console.log(fmtRow(headers));
+console.log(widths.map((w) => "-".repeat(w)).join("-|-"));
+for (const row of rows) {
+  console.log(fmtRow(row));
+}
+
+if (shouldReopenChrome && runningPid !== null) {
+  console.log("\nRelaunching google-chrome-stable...");
+  const reopened = spawn("google-chrome-stable", [], {
+    detached: true,
+    stdio: "ignore",
+  });
+  reopened.unref();
+}
+
+const hasError = results.some((r) => r.status === "error");
+process.exit(hasError ? 1 : 0);

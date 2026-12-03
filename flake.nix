@@ -96,10 +96,11 @@
           # inputs.sops-nix.nixosModules.sops
           {
             nixpkgs.overlays = [
-              (_final: _prev: {
+              (_final: prev: {
                 inherit nixpkgsStable;
                 google-antigravity-ide-no-fhs =
                   inputs.antigravity-nix.packages.${system}.google-antigravity-ide-no-fhs;
+                nushell = prev.nushell.override { additionalFeatures = p: p ++ [ "system-clipboard" ]; }; # for vim mode
               })
             ];
           }
@@ -112,7 +113,7 @@
           ./nixos/modules/shared-default.nix
           # ./nixos/modules/testuservm.nix
           ./nixos/modules/unifiedGtkQtTheme.nix
-          ./nixos/modules/my-monitor-is-broken-cut-on-left.nix
+          # ./nixos/modules/my-monitor-is-broken-cut-on-left.nix
           ./nixos/modules/dropbox.nix
           ./nixos/modules/nushell/default.nix
           #./nixos/modules/access-tokens.nix

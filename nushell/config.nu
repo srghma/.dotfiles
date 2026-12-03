@@ -78,6 +78,29 @@ $env.config.keybindings ++= [
         mode: [vi_insert]
         event: { edit: CutFromLineStart }
     }
+    {
+        name: vi_visual_yank_system
+        modifier: none
+        keycode: char_y
+        mode: vi_visual
+        event: [
+            { edit: CopySelectionSystem } # requires `version | get features | str contains "system-clipboard"`
+            { send: SwitchMode, mode: vi_normal }
+        ]
+    }
+    {
+        name: ctrl_w_erase_small_word
+        modifier: control
+        keycode: char_w
+        mode: [vi_insert]
+        event: {
+            edit: Erase
+            motion: word
+            word_kind: word
+            edge: start
+            direction: backward
+        }
+    }
 ]
 
 # Use Neovim to edit the current command line (CTRL+o)
