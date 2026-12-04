@@ -14,6 +14,7 @@ if ($env.USER? == "srghma") {
 
 use std/util "path add"
 path add ($nu.home-dir | path join ".dotfiles" "bin")
+path add ($nu.home-dir | path join ".local" "bin") # for uv (e.g. mistral)
 
 $env.ENV_CONVERSIONS = {
   NIX_PATH: {

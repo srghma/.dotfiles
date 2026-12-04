@@ -51,31 +51,57 @@ function cleanToken(raw: string): string {
   return raw.replace(/^[\s`*:#]+/, "").replace(/[\s`*:#]+$/, "");
 }
 
+function isLooksLikePath(candidate: string): boolean {
+  if (!candidate || /\s/.test(candidate)) return false;
+  if (candidate === "." || candidate === "..") return false;
+  if (!/[./]/.test(candidate)) return false;
+  if (/^https?:\/\//i.test(candidate)) return false;
+  return /[a-zA-Z0-9_\-\[\]]+$/.test(candidate);
+}
+
 function matchFileBanner(line: string): string | null {
   const match = line.match(/^={3,}\s*FILE:\s*([^\s=]+)/);
   return match ? match[1].trim() : null;
 }
 
 function matchHeadingPath(line: string): string | null {
-  if (!/^#{1,4}\s+/.test(line)) return null;
+  if (!/^#{1,6}\s+/.test(line)) return null;
 
   // 1. Check for backticked filename token first
   const backticked = line.match(/`([^`]+)`/);
   if (backticked) {
     const candidate = backticked[1].trim();
-    if (/[\.\/]/.test(candidate) && !/\s/.test(candidate)) {
+    if (isLooksLikePath(candidate)) {
       return candidate;
     }
   }
 
   // 2. Fallback: heading without backticks, e.g. "### 1. path/to/file.ts"
-  const stripped = line.replace(/^#{1,4}\s+(?:\d+[\.\)]\s*)?/, "").trim();
+  const stripped = line.replace(/^#{1,6}\s+(?:\d+[\.\)]\s*)?/, "").trim();
   const firstToken = cleanToken(stripped.split(/\s+/)[0] || "");
-  if (/[\.\/]/.test(firstToken) && /[a-zA-Z0-9_\-\[\]]+\.[a-zA-Z0-9_-]+$/.test(firstToken)) {
+  if (isLooksLikePath(firstToken)) {
     return firstToken;
   }
 
   return null;
+}
+
+function matchListOrLabelPath(line: string): string | null {
+  let s = line.trim();
+  // Strip list marker: "1. ", "1) ", "- ", "* ", "+ "
+  s = s.replace(/^(?:[-*+]|\d+[.)])\s+/, "").trim();
+  // Strip optional "File:" prefix
+  s = s.replace(/^file:\s*/i, "").trim();
+  // Strip trailing colon
+  s = s.replace(/:+$/, "").trim();
+  // Strip surrounding bold markers
+  s = s.replace(/^\*\*(.+)\*\*$/, "$1").trim();
+  // Strip trailing colon again in case it was inside bold
+  s = s.replace(/:+$/, "").trim();
+  // Strip surrounding backticks
+  s = s.replace(/^`([^`]+)`$/, "$1").trim();
+
+  return isLooksLikePath(s) ? s : null;
 }
 
 function extractFilePath(line: string): string | null {
@@ -107,21 +133,23 @@ function parseMarkdownFiles(rawText: string): FileBlock[] {
         inFence = false;
         currentPath = null;
         currentLines = [];
-      } else {
+      } else if (currentPath) {
         currentLines.push(line);
       }
     } else {
-      if (/^#{1,4}\s+/.test(trimmed) || /^={3,}\s*FILE:/.test(trimmed)) {
+      if (/^```/.test(trimmed)) {
+        inFence = true;
+        currentLines = [];
+      } else if (/^#{1,6}\s+/.test(trimmed) || /^={3,}\s*FILE:/.test(trimmed)) {
         const detected = extractFilePath(line);
+        currentPath = detected;
+        currentLines = [];
+      } else {
+        const detected = matchListOrLabelPath(line);
         if (detected) {
           currentPath = detected;
           currentLines = [];
-        } else {
-          currentPath = null;
         }
-      } else if (currentPath && /^```/.test(trimmed)) {
-        inFence = true;
-        currentLines = [];
       }
     }
   }

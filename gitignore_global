@@ -82,3 +82,6 @@ result-*
 # .~lock.*.xlsx#
 #
 # **/.claude/settings.local.json
+
+# lean-beam
+.beam/
