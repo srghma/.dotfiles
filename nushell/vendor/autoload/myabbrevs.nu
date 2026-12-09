@@ -32,6 +32,7 @@ const my_abbreviations = {
     wifi: "nmtui"
     sctl: "systemctl"
     "share-wifi": "sudo create_ap wlp3s0 enp2s0 SrghmaWifi changemepassword"
+    pjd: "cd ~/.dotfiles"
     pjdot: "cd ~/.dotfiles"
     pjodot: "cd ~/.dotfiles; nvim"
     # nh: "n-history"

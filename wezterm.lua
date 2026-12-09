@@ -455,39 +455,79 @@ for _, key in ipairs({
 end
 
 -- ============================================================================
--- COPY MODE
+-- COPY MODE & SEARCH MODE
 -- ============================================================================
 
--- extend defualt, bc G would not work without it
-local copy_mode = config.key_tables.copy_mode or wezterm.gui.default_key_tables().copy_mode
+config.key_tables = config.key_tables or {}
+local defaults = wezterm.gui.default_key_tables()
 
+-- extend default, bc G would not work without it
+local copy_mode = config.key_tables.copy_mode or defaults.copy_mode
 for _, key in ipairs({
 	-- Word navigation
 	{ key = "w", mods = "NONE", action = act.CopyMode("MoveForwardWord") },
 	{ key = "b", mods = "NONE", action = act.CopyMode("MoveBackwardWord") },
 	{ key = "e", mods = "NONE", action = act.CopyMode("MoveForwardWordEnd") },
 
-	-- TODO
-	-- W = move right until whitespace, then skip whitespace
-	-- B = move left across whitespace, then to start of previous non-whitespace sequence
-	-- E = skip whitespace, then move to end of current/next non-whitespace sequence
-
-	-- -- BIG word navigation (whitespace-delimited)
-	-- Jump forward/backward by semantic zone
-	-- { key = "}", mods = "NONE", action = act.CopyMode("MoveForwardSemanticZone") },
-	-- { key = "}", mods = "SHIFT", action = act.CopyMode("MoveForwardSemanticZone") },
-	-- { key = "{", mods = "SHIFT", action = act.CopyMode("MoveBackwardSemanticZone") },
-	-- { key = "}", mods = "SHIFT", action = act.CopyMode("MoveForwardParagraph") },
-	-- { key = "{", mods = "SHIFT", action = act.CopyMode("MoveBackwardParagraph") },
-
 	-- Line navigation
 	{ key = "0", mods = "NONE", action = act.CopyMode("MoveToStartOfLine") },
 	{ key = "^", mods = "NONE", action = act.CopyMode("MoveToStartOfLineContent") },
 	{ key = "$", mods = "NONE", action = act.CopyMode("MoveToEndOfLineContent") },
+
+	-- Vim-like search from copy mode
+	{
+		key = "/",
+		mods = "NONE",
+		action = act.Multiple({
+			act.CopyMode("ClearPattern"),
+			act.CopyMode("EditPattern"),
+		}),
+	},
+	{
+		key = "n",
+		mods = "NONE",
+		action = act.Multiple({
+			act.CopyMode("NextMatch"),
+			act.CopyMode("ClearSelectionMode"),
+		}),
+	},
+	{
+		key = "p",
+		mods = "NONE",
+		action = act.Multiple({
+			act.CopyMode("PriorMatch"),
+			act.CopyMode("ClearSelectionMode"),
+		}),
+	},
 }) do
 	table.insert(copy_mode, key)
 end
-
 config.key_tables.copy_mode = copy_mode
+
+local search_mode = config.key_tables.search_mode or defaults.search_mode
+for _, key in ipairs({
+	-- Enter: accept search and return to normal copy_mode
+	{
+		key = "Enter",
+		mods = "NONE",
+		action = act.Multiple({
+			act.CopyMode("AcceptPattern"),
+			act.CopyMode("ClearSelectionMode"),
+		}),
+	},
+	-- Escape: cancel search and return to copy_mode (instead of closing copy_mode)
+	{
+		key = "Escape",
+		mods = "NONE",
+		action = act.Multiple({
+			act.CopyMode("ClearPattern"),
+			act.CopyMode("AcceptPattern"),
+			act.CopyMode("ClearSelectionMode"),
+		}),
+	},
+}) do
+	table.insert(search_mode, key)
+end
+config.key_tables.search_mode = search_mode
 
 return config

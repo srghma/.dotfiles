@@ -47,6 +47,7 @@ return {
   { import = "astrocommunity.motion.nvim-spider" },
   -- { import = "astrocommunity.motion.leap-nvim" },
   { import = "astrocommunity.motion.flash-nvim" },
+  { import = "astrocommunity.completion.blink-cmp-emoji" },
   { import = "astrocommunity.editing-support.rainbow-delimiters-nvim" },
   -- { import = "astrocommunity.completion.avante-nvim" },
   -- { import = "astrocommunity.editing-support.auto-save-nvim" },

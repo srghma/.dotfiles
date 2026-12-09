@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+import argparse
+import dataclasses
+import re
+import shutil
+import subprocess
+import sys
+
+# ANSI colors for terminal output
+BOLD = "\033[1m"
+GREEN = "\033[32m"
+YELLOW = "\033[33m"
+RED = "\033[31m"
+CYAN = "\033[36m"
+RESET = "\033[0m"
+
+DECL_RE = re.compile(
+    r"^(\s*)(?:(?:private|protected|noncomputable|unsafe|partial|scoped|local)\s+)*(?:theorem|lemma)\b"
+)
+COPYRIGHT_RE = re.compile(r"\bcopyright\b", re.IGNORECASE)
+
+
+@dataclasses.dataclass
+class CleanResult:
+    text: str
+    copyright_removed: int
+    theorems_omitted: int
+
+    @property
+    def changed(self) -> bool:
+        return self.copyright_removed > 0 or self.theorems_omitted > 0
+
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+
+def notify(title: str, body: str, level: str = "info") -> None:
+    if sys.stdout.isatty():
+        if level == "error":
+            print(f"{RED}{BOLD}❌ {title}:{RESET} {body}", file=sys.stderr)
+        elif level == "warn":
+            print(f"{YELLOW}{BOLD}⚠️  {title}:{RESET} {body}")
+        else:
+            print(f"{GREEN}{BOLD}✅ {title}:{RESET} {CYAN}{body}{RESET}")
+    elif shutil.which("notify-send"):
+        urgency = "critical" if level == "error" else "normal"
+        subprocess.run(
+            ["notify-send", "-a", "Lean Clipboard", "-u", urgency, title, body],
+            check=False,
+        )
+
+
+# ---------------------------------------------------------------------------
+# CopyQ Helpers
+# ---------------------------------------------------------------------------
+
+def copyq_count() -> int:
+    res = subprocess.run(["copyq", "count"], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or "Failed to get CopyQ item count.")
+    return int(res.stdout.strip() or "0")
+
+
+def copyq_read(idx: int) -> str | None:
+    res = subprocess.run(["copyq", "read", str(idx)], capture_output=True, text=True)
+    if res.returncode != 0:
+        return None
+    return res.stdout
+
+
+def copyq_push(text: str, replace_idx: int | None = None) -> None:
+    if replace_idx is not None:
+        subprocess.run(["copyq", "remove", str(replace_idx)], check=True)
+    subprocess.run(["copyq", "add", "-"], input=text, text=True, check=True)
+    subprocess.run(["copyq", "select", "0"], check=True)
+
+
+# ---------------------------------------------------------------------------
+# Lean 4 Cleaner
+# ---------------------------------------------------------------------------
+
+def update_comment_depth(line: str, comment_depth: int) -> int:
+    i = 0
+    n = len(line)
+    in_string = False
+    while i < n:
+        nxt = line[i : i + 2]
+        if comment_depth > 0:
+            if nxt == "/-":
+                comment_depth += 1
+                i += 2
+            elif nxt == "-/":
+                comment_depth -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if in_string:
+            if line[i] == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if line[i] == '"':
+                in_string = False
+            i += 1
+            continue
+
+        if nxt == "--":
+            break
+        if nxt == "/-":
+            comment_depth += 1
+            i += 2
+            continue
+        if line[i] == '"':
+            in_string = True
+        i += 1
+    return comment_depth
+
+
+def find_top_level_assign(
+    line: str, paren_depth: int, comment_depth: int
+) -> tuple[int | None, int, int]:
+    """Scan `line` tracking (), [], {}, /- -/, --, and "...". Returns (assign_idx, paren_depth, comment_depth)."""
+    i = 0
+    n = len(line)
+    in_string = False
+
+    while i < n:
+        ch = line[i]
+        nxt = line[i : i + 2]
+
+        if comment_depth > 0:
+            if nxt == "/-":
+                comment_depth += 1
+                i += 2
+            elif nxt == "-/":
+                comment_depth -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+
+        if nxt == "--":
+            break
+        if nxt == "/-":
+            comment_depth += 1
+            i += 2
+            continue
+        if ch == '"':
+            in_string = True
+            i += 1
+            continue
+
+        if ch in "([{":
+            paren_depth += 1
+        elif ch in ")]}":
+            paren_depth = max(0, paren_depth - 1)
+        elif nxt == ":=" and paren_depth == 0:
+            return i, paren_depth, comment_depth
+
+        i += 1
+
+    return None, paren_depth, comment_depth
+
+
+def strip_copyright_comments(text: str) -> tuple[str, int]:
+    """Remove Lean block comments (/- ... -/) containing 'Copyright' (excluding /-! docstrings)."""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    i = 0
+    removed = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i]
+        stripped = line.lstrip()
+        if stripped.startswith("/-") and not stripped.startswith("/-!"):
+            depth = 0
+            block_lines: list[str] = []
+            j = i
+            while j < n:
+                cur = lines[j]
+                block_lines.append(cur)
+                k = 0
+                while k < len(cur):
+                    if cur[k : k + 2] == "/-":
+                        depth += 1
+                        k += 2
+                    elif cur[k : k + 2] == "-/":
+                        depth -= 1
+                        k += 2
+                        if depth == 0:
+                            break
+                    else:
+                        k += 1
+                if depth == 0:
+                    break
+                j += 1
+
+            if depth == 0 and COPYRIGHT_RE.search("".join(block_lines)):
+                removed += 1
+                i = j + 1
+                while i < n and lines[i].strip() == "":
+                    i += 1
+                continue
+
+        out.append(line)
+        i += 1
+
+    return "".join(out), removed
+
+
+def omit_theorem_bodies(text: str) -> tuple[str, int]:
+    """Replace theorem/lemma proof bodies with `:= omitted`."""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+    omitted_count = 0
+    comment_depth = 0
+
+    while i < n:
+        line = lines[i]
+
+        if comment_depth > 0:
+            out.append(line)
+            comment_depth = update_comment_depth(line, comment_depth)
+            i += 1
+            continue
+
+        m = DECL_RE.match(line)
+        if not m:
+            out.append(line)
+            comment_depth = update_comment_depth(line, comment_depth)
+            i += 1
+            continue
+
+        decl_indent = len(m.group(1))
+        paren_depth = 0
+        found_body = False
+
+        while i < n:
+            cur = lines[i]
+            cur_stripped = cur.lstrip()
+            cur_indent = len(cur) - len(cur_stripped)
+
+            # Pattern-matching theorem without `:=` (e.g. `| 0 => ...`)
+            if (
+                paren_depth == 0
+                and comment_depth == 0
+                and cur_stripped.startswith("|")
+                and cur_indent > decl_indent
+            ):
+                if out:
+                    prev = out.pop()
+                    eol = "\n" if prev.endswith("\n") else ""
+                    out.append(prev.rstrip("\r\n") + " := omitted" + eol)
+                found_body = True
+                i += 1
+                break
+
+            assign_idx, paren_depth, comment_depth = find_top_level_assign(
+                cur, paren_depth, comment_depth
+            )
+            if assign_idx is not None:
+                eol = "\n" if cur.endswith("\n") else ""
+                prefix = cur[: assign_idx + 2].rstrip()
+                out.append(f"{prefix} omitted{eol}")
+                found_body = True
+                i += 1
+                break
+
+            out.append(cur)
+            i += 1
+
+        if found_body:
+            omitted_count += 1
+            trailing_blanks: list[str] = []
+            while i < n:
+                cur = lines[i]
+                if comment_depth > 0:
+                    comment_depth = update_comment_depth(cur, comment_depth)
+                    trailing_blanks.clear()
+                    i += 1
+                    continue
+
+                if cur.strip() == "":
+                    trailing_blanks.append(cur)
+                    i += 1
+                    continue
+
+                cur_indent = len(cur) - len(cur.lstrip())
+                if cur_indent > decl_indent:
+                    comment_depth = update_comment_depth(cur, comment_depth)
+                    trailing_blanks.clear()
+                    i += 1
+                    continue
+
+                break
+
+            out.extend(trailing_blanks)
+
+    return "".join(out), omitted_count
+
+
+def clean_lean(text: str) -> CleanResult:
+    cleaned, copyright_removed = strip_copyright_comments(text)
+    cleaned, theorems_omitted = omit_theorem_bodies(cleaned)
+    return CleanResult(
+        text=cleaned,
+        copyright_removed=copyright_removed,
+        theorems_omitted=theorems_omitted,
+    )
+
+
+# ---------------------------------------------------------------------------
+# CLI & Main
+# ---------------------------------------------------------------------------
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Strip Lean copyright headers and theorem/lemma bodies (replacing with `omitted`) from CopyQ."
+    )
+    parser.add_argument(
+        "--fail-if-not-index-zero",
+        action="store_true",
+        help="Only inspect CopyQ item 0; fail if it has no Lean copyright or theorems.",
+    )
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Remove the matched CopyQ item and push the cleaned version to index 0 (default: keep original and add).",
+    )
+    parser.add_argument(
+        "--max-search",
+        type=int,
+        default=25,
+        help="Maximum number of CopyQ items to search when --fail-if-not-index-zero is not set (default: 25).",
+    )
+    return parser.parse_args()
+
+
+def find_target_item(fail_if_not_zero: bool, max_search: int) -> tuple[int, CleanResult] | None:
+    total = copyq_count()
+    if total == 0:
+        notify("Empty History", "CopyQ history is empty.", level="warn")
+        return None
+
+    limit = 1 if fail_if_not_zero else min(total, max_search)
+    for idx in range(limit):
+        raw = copyq_read(idx)
+        if not raw or not raw.strip():
+            continue
+        result = clean_lean(raw)
+        if result.changed:
+            return idx, result
+
+    if fail_if_not_zero:
+        notify(
+            "Index 0 Not Cleanable",
+            "CopyQ item 0 has no Lean copyright header or theorem/lemma bodies.",
+            level="error",
+        )
+    else:
+        notify(
+            "No Lean Item Found",
+            f"No copyright header or theorem/lemma bodies found in top {limit} CopyQ item(s).",
+            level="warn",
+        )
+    return None
+
+
+def main() -> int:
+    args = parse_args()
+
+    if not shutil.which("copyq"):
+        notify("CopyQ Not Found", "copyq binary is not in PATH.", level="error")
+        return 1
+
+    try:
+        found = find_target_item(args.fail_if_not_index_zero, args.max_search)
+    except Exception as e:
+        notify("CopyQ Read Error", str(e), level="error")
+        return 1
+
+    if found is None:
+        return 1 if args.fail_if_not_index_zero else 0
+
+    idx, result = found
+
+    try:
+        copyq_push(result.text, replace_idx=idx if args.replace else None)
+    except subprocess.CalledProcessError as e:
+        notify("CopyQ Write Error", f"Failed to update CopyQ: {e}", level="error")
+        return 1
+
+    parts = []
+    if result.copyright_removed:
+        parts.append(f"{result.copyright_removed} copyright header(s)")
+    if result.theorems_omitted:
+        parts.append(f"{result.theorems_omitted} theorem/lemma proof(s)")
+
+    action = f"Replaced item #{idx}" if args.replace else f"Added from item #{idx}"
+    notify("Lean Clipboard Cleaned", f"{action}: omitted " + " and ".join(parts) + ".", level="info")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
