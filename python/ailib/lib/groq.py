@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from ailib import log_ok, log_section, log_warn
+from ._core import log_ok, log_section, log_warn
 
 # ------------------------------- Groq ----------------------------------------
 # Server-side Groq chat + a self-contained "subagent" loop so the model can be
