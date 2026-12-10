@@ -17,6 +17,10 @@
     nixos-hardware.url = "github:NixOS/nixos-hardware/master";
     nixpkgsStable.url = "github:NixOS/nixpkgs/nixos-25.11";
     nixpkgsMaster.url = "github:NixOS/nixpkgs/master";
+    rtk = {
+      url = "github:rtk-ai/rtk/develop";
+      flake = false;
+    };
     # nixpkgsVlc4.url = "github:PerchunPak/nixpkgs/vlc4";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     nur = {
@@ -101,6 +105,21 @@
                 google-antigravity-ide-no-fhs =
                   inputs.antigravity-nix.packages.${system}.google-antigravity-ide-no-fhs;
                 nushell = prev.nushell.override { additionalFeatures = p: p ++ [ "system-clipboard" ]; }; # for vim mode
+
+                rtk = prev.rtk.overrideAttrs (
+                  _finalAttrs: prevAttrs: {
+                    version = (fromTOML (builtins.readFile "${inputs.rtk}/Cargo.toml")).package.version;
+                    src = inputs.rtk;
+                    cargoDeps = prev.rustPlatform.importCargoLock {
+                      lockFile = "${inputs.rtk}/Cargo.lock";
+                    };
+                    postPatch = "";
+                    doCheck = false;
+                    meta = (prevAttrs.meta or { }) // {
+                      changelog = "https://github.com/rtk-ai/rtk/blob/${inputs.rtk.rev or "develop"}/CHANGELOG.md";
+                    };
+                  }
+                );
               })
             ];
           }
@@ -152,6 +171,12 @@
               # };
             in
             {
+              environment.sessionVariables.PATH = [
+                "$HOME/.dotfiles/bin"
+                # "$HOME/.local/bin"
+                # "$HOME/.bun/bin"
+              ];
+
               # home-manager.useGlobalPkgs = true;
               # home-manager.useUserPackages = true;
               # home-manager.users.srghma = import ./home.nix;
@@ -486,6 +511,8 @@
                 # xxd
 
                 xorg-server # provides Xephyr (needed for enter-testuser-wezterm)
+
+                rtk
               ];
             }
           )

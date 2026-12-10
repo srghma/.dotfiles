@@ -21,36 +21,52 @@ $env.config.cursor_shape = {
 }
 
 $env.config.keybindings ++= [
+    # alt + h j k l should work exactly like arrow keys in all modes (insert mode, normal mode, or completition-menu mode) (thus be contenxt dependent)
     {
         name: alt_h_left
         modifier: alt
         keycode: char_h
-        mode: [vi_insert]
-        event: { edit: MoveLeft }
+        mode: [vi_insert, vi_normal]
+        event: {
+            until: [
+                { send: MenuLeft }
+                { edit: MoveLeft }
+            ]
+        }
     }
     {
         name: alt_j_down
         modifier: alt
         keycode: char_j
-        mode: [vi_insert]
-        event: { send: Down }
+        mode: [vi_insert, vi_normal]
+        event: {
+            until: [
+                { send: MenuDown }
+                { send: Down }
+            ]
+        }
     }
     {
         name: alt_k_up
         modifier: alt
         keycode: char_k
-        mode: [vi_insert]
-        event: { send: Up }
+        mode: [vi_insert, vi_normal]
+        event: {
+            until: [
+                { send: MenuUp }
+                { send: Up }
+            ]
+        }
     }
     {
         name: alt_l_complete_or_right
         modifier: alt
         keycode: char_l
-        mode: [vi_insert]
+        mode: [vi_insert, vi_normal]
         event: {
             until: [
-                { send: HistoryHintComplete }
                 { send: MenuRight }
+                { send: HistoryHintComplete }
                 { edit: MoveRight }
             ]
         }

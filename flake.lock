@@ -271,7 +271,25 @@
         "nixpkgsStable": "nixpkgsStable",
         "nixpkgsTelegramOld": "nixpkgsTelegramOld",
         "nur": "nur",
+        "rtk": "rtk",
         "zed": "zed"
+      }
+    },
+    "rtk": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796584314,
+        "narHash": "sha256-UlDWQOZixscq/oDSbZeYp/e8cC7PaXUoFXkC+TCt63Y=",
+        "owner": "rtk-ai",
+        "repo": "rtk",
+        "rev": "15bbde24ccd73d2c823edafad5037915133fed47",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rtk-ai",
+        "ref": "develop",
+        "repo": "rtk",
+        "type": "github"
       }
     },
     "rust-overlay": {

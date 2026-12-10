@@ -133,6 +133,7 @@ bindsym $mod+equal exec audacious --fwd
 # -------------------------------------
 # Autostart
 # -------------------------------------
+# set $terminal wezterm
 set $terminal wezterm
 set $browser  google-chrome-stable --profile-directory=Default
 # set $browser  google-chrome-beta

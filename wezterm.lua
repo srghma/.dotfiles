@@ -529,5 +529,7 @@ for _, key in ipairs({
 	table.insert(search_mode, key)
 end
 config.key_tables.search_mode = search_mode
+config.copy_mode_behavior = "Freeze"
+config.audible_bell = "Disabled"
 
 return config

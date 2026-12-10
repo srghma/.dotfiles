@@ -85,3 +85,6 @@ result-*
 
 # lean-beam
 .beam/
+
+# ailib.py
+x.py

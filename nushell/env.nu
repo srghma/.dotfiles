@@ -15,6 +15,14 @@ if ($env.USER? == "srghma") {
 use std/util "path add"
 path add ($nu.home-dir | path join ".dotfiles" "bin")
 path add ($nu.home-dir | path join ".local" "bin") # for uv (e.g. mistral)
+path add ($nu.home-dir | path join ".bun" "bin")
+
+$env.PYTHONPATH = (
+  ($env.PYTHONPATH? | default "" | split row (char esep) | where { |p| $p != "" })
+  | prepend ($nu.home-dir | path join ".dotfiles" "python")
+  | uniq
+  | str join (char esep)
+)
 
 $env.ENV_CONVERSIONS = {
   NIX_PATH: {
