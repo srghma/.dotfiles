@@ -117,6 +117,19 @@ $env.config.keybindings ++= [
             direction: backward
         }
     }
+    {
+        name: alt_w_erase_big_word
+        modifier: alt
+        keycode: char_w
+        mode: [vi_insert]
+        event: {
+            edit: Erase
+            motion: word
+            word_kind: longword
+            edge: start
+            direction: backward
+        }
+    }
 ]
 
 # Use Neovim to edit the current command line (CTRL+o)
