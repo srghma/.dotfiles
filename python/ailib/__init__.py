@@ -10,3 +10,4 @@ from .lib.lean import *  # noqa: F401,F403
 from .lib.report import *  # noqa: F401,F403
 from .lib import groq  # noqa: F401
 from .lib.groq import *  # noqa: F401,F403
+from .lib.web import *  # noqa: F401,F403

@@ -37,6 +37,7 @@ const my_abbreviations = {
     pjodot: "cd ~/.dotfiles; nvim"
     # nh: "n-history"
     rmf: "rm -rfd"
+    rkt: "rtk"
     # nix: "nix --extra-access-tokens $\"github.com=(gh auth token | str trim)\""
 
     # Docker - ReMove - All - Containers - (and) - Images
