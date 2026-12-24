@@ -10,12 +10,15 @@ $env.NIXPKGS_ALLOW_UNFREE = 1
 
 if ($env.USER? == "srghma") {
   load-env (open ~/.dotfiles/secrets/aristotle-lean-key.env)
+  load-env (open ~/.dotfiles/secrets/groq-key.env)
+  load-env (open ~/.dotfiles/secrets/hugging-face-faster-downloads.env)
 }
 
 use std/util "path add"
 path add ($nu.home-dir | path join ".dotfiles" "bin")
 path add ($nu.home-dir | path join ".local" "bin") # for uv (e.g. mistral)
 path add ($nu.home-dir | path join ".bun" "bin")
+path add ($nu.home-dir | path join ".npm-global" "bin")
 
 $env.PYTHONPATH = (
   ($env.PYTHONPATH? | default "" | split row (char esep) | where { |p| $p != "" })

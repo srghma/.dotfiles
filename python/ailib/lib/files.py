@@ -162,11 +162,11 @@ def insert_after(path: str | Path, anchor: str, text: str) -> str:
 
 def write_new_file(path: str | Path, content: str, skip_if_exists: bool = False) -> str:
     p = Path(path)
-    if p.exists():
-        if skip_if_exists:
-            log_warn(f"{p}: already exists, skipping")
-            return f"{p}: already exists (skipped)"
-        raise FileExistsError(f"{p} already exists; refusing full-file overwrite")
+    # if p.exists():
+    #     if skip_if_exists:
+    #         log_warn(f"{p}: already exists, skipping")
+    #         return f"{p}: already exists (skipped)"
+    #     raise FileExistsError(f"{p} already exists; refusing full-file overwrite")
     p.parent.mkdir(parents=True, exist_ok=True)
     text = content if content.endswith("\n") else content + "\n"
     p.write_text(text, encoding="utf-8")

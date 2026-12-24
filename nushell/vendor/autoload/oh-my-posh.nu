@@ -1,7 +1,5 @@
 # rm -rf ~/.cache/oh-my-posh/
-# to apply config change
-
-let _omp_executable: string = "oh-my-posh"
+# to apply this config change
 
 if ($env.config? | is-not-empty) {
     $env.config = ($env.config | upsert render_right_prompt_on_last_line true)
@@ -39,7 +37,7 @@ def --wrapped _omp_get_prompt [
     }
 
     (
-        ^$_omp_executable print $type
+        ^oh-my-posh print $type
             --save-cache
             --config $env.POSH_CONFIG
             --shell=nu
@@ -54,7 +52,7 @@ def --wrapped _omp_get_prompt [
 }
 
 $env.PROMPT_MULTILINE_INDICATOR = (
-    ^$_omp_executable print secondary
+    ^oh-my-posh print secondary
         --shell=nu
         --config $env.POSH_CONFIG
         $"--shell-version=($env.POSH_SHELL_VERSION)"

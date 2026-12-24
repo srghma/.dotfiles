@@ -201,6 +201,7 @@ module google_drive_sync {
     # Deletions are propagated too.
     export def google-drive-sync [
         --dry-run (-n)
+        --resync
     ] {
         ensure-remote
 
@@ -214,26 +215,17 @@ module google_drive_sync {
 
         log-header "Google Drive bidirectional synchronization"
 
-        if $dry_run {
-            log-warn "DRY RUN: no files will be changed."
+        let args = (
+            ["bisync"]
+            | append (if $resync { ["--resync"] } else { [] })
+            | append (if $dry_run {
+                log-warn "DRY RUN: no files will be changed."
+                ["--dry-run"]
+            } else { [] })
+            | append ["--verbose" "--create-empty-src-dirs" $local_dir $REMOTE]
+        )
 
-            rclone-run [
-                "bisync"
-                "--dry-run"
-                "--verbose"
-                "--create-empty-src-dirs"
-                $local_dir
-                $REMOTE
-            ]
-        } else {
-            rclone-run [
-                "bisync"
-                "--verbose"
-                "--create-empty-src-dirs"
-                $local_dir
-                $REMOTE
-            ]
-        }
+        rclone-run $args
 
         log-done "Synchronization completed!"
     }

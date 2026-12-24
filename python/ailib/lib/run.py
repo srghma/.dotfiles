@@ -19,6 +19,7 @@ def run(
     check: bool = False,
     strip_ansi: bool = True,
     quiet: bool = False,
+    cwd: str | Path | None = None,
 ) -> tuple[int, str]:
     shell = isinstance(cmd, str)
     display = cmd if isinstance(cmd, str) else " ".join(cmd)
@@ -33,6 +34,7 @@ def run(
         text=True,
         bufsize=1,
         env=env,
+        cwd=cwd,
     )
     timed_out = False
 

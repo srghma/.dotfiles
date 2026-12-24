@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Compact `lez --json` directory listings for AI prompts or human reading."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sys
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class DirNode:
+    files: list[str] = field(default_factory=list)
+    dirs: dict[str, DirNode] = field(default_factory=dict)
+
+
+@dataclass
+class RenderNode:
+    label: str
+    files: list[str] = field(default_factory=list)
+    children: list[RenderNode] = field(default_factory=list)
+
+
+def extract_filename(entry: Any) -> str:
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict):
+        for key in ("name", "file_name", "path"):
+            val = entry.get(key)
+            if isinstance(val, str):
+                return val
+    return str(entry)
+
+
+def is_dir_node(obj: Any) -> bool:
+    if not isinstance(obj, dict):
+        return False
+    keys = set(obj.keys())
+    if not keys or not keys.issubset({"files", "directories"}):
+        return False
+    files = obj.get("files")
+    dirs = obj.get("directories")
+    if files is not None and not isinstance(files, list):
+        return False
+    if dirs is not None and not isinstance(dirs, dict):
+        return False
+    return True
+
+
+def parse_dir_node(obj: dict[str, Any]) -> DirNode:
+    raw_files = obj.get("files") or []
+    raw_dirs = obj.get("directories") or {}
+    files = [extract_filename(f) for f in raw_files]
+    dirs: dict[str, DirNode] = {}
+    for name, child in raw_dirs.items():
+        if isinstance(child, dict):
+            dirs[name] = parse_dir_node(child)
+        else:
+            dirs[name] = DirNode()
+    return DirNode(files=files, dirs=dirs)
+
+
+def parse_json_payloads(raw: str) -> list[Any]:
+    raw = raw.strip()
+    if not raw:
+        return []
+    try:
+        return [json.loads(raw)]
+    except json.JSONDecodeError as first_err:
+        # Support concatenated JSON objects (e.g., NDJSON / multi-object output)
+        decoder = json.JSONDecoder()
+        objs: list[Any] = []
+        idx = 0
+        length = len(raw)
+        while idx < length:
+            while idx < length and raw[idx].isspace():
+                idx += 1
+            if idx >= length:
+                break
+            try:
+                obj, next_idx = decoder.raw_decode(raw, idx)
+            except json.JSONDecodeError:
+                raise first_err
+            objs.append(obj)
+            idx = next_idx
+        return objs
+
+
+def build_roots(payloads: list[Any]) -> tuple[list[str], dict[str, DirNode]]:
+    loose_files: list[str] = []
+    roots: dict[str, DirNode] = {}
+
+    def ingest(obj: Any) -> None:
+        if isinstance(obj, list):
+            for item in obj:
+                ingest(item)
+            return
+        if not isinstance(obj, dict):
+            loose_files.append(extract_filename(obj))
+            return
+        if is_dir_node(obj):
+            node = parse_dir_node(obj)
+            loose_files.extend(node.files)
+            roots.update(node.dirs)
+            return
+        for key, val in obj.items():
+            if isinstance(val, dict):
+                roots[key] = parse_dir_node(val)
+            else:
+                loose_files.append(key)
+
+    for payload in payloads:
+        ingest(payload)
+
+    return loose_files, roots
+
+
+def join_dir_parts(parts: list[str]) -> str:
+    out = parts[0]
+    for part in parts[1:]:
+        left = out.rstrip("/")
+        right = part.lstrip("/")
+        out = f"{left}/{right}" if left else f"/{right}"
+    return out
+
+
+def collapse_chain(name: str, node: DirNode, collapse: bool) -> tuple[str, DirNode]:
+    parts = [name if name == "/" else name.rstrip("/")]
+    curr = node
+    while collapse and not curr.files and len(curr.dirs) == 1:
+        child_name, child_node = next(iter(curr.dirs.items()))
+        parts.append(child_name if child_name == "/" else child_name.rstrip("/"))
+        curr = child_node
+    joined = join_dir_parts(parts)
+    label = "/" if joined == "/" else f"{joined.rstrip('/')}/"
+    return label, curr
+
+
+def build_render_tree(roots: dict[str, DirNode], collapse: bool) -> list[RenderNode]:
+    def build_node(name: str, node: DirNode) -> RenderNode:
+        label, target = collapse_chain(name, node, collapse)
+        children = [build_node(c_name, c_node) for c_name, c_node in target.dirs.items()]
+        return RenderNode(label=label, files=list(target.files), children=children)
+
+    return [build_node(name, node) for name, node in roots.items()]
+
+
+def is_groupable_label(label: str) -> bool:
+    return label != "/" and not any(ch in label for ch in "{},")
+
+
+def group_render_nodes(
+    nodes: list[RenderNode],
+) -> tuple[list[RenderNode], list[tuple[Any, ...]]]:
+    buckets: dict[Any, list[tuple[RenderNode, tuple[Any, ...]]]] = {}
+    existing_labels = {n.label for n in nodes}
+    unique_idx = 0
+
+    for node in nodes:
+        grouped_children, child_sigs = group_render_nodes(node.children)
+        grouped_node = RenderNode(
+            label=node.label,
+            files=node.files,
+            children=grouped_children,
+        )
+        content_sig: tuple[Any, ...] = (
+            tuple(sorted(grouped_node.files)),
+            tuple(
+                sorted(
+                    (child.label, c_sig)
+                    for child, c_sig in zip(grouped_children, child_sigs)
+                )
+            ),
+        )
+        if is_groupable_label(node.label):
+            key: Any = ("sig", content_sig)
+        else:
+            key = ("unique", unique_idx)
+            unique_idx += 1
+        buckets.setdefault(key, []).append((grouped_node, content_sig))
+
+    out_nodes: list[RenderNode] = []
+    out_sigs: list[tuple[Any, ...]] = []
+
+    for items in buckets.values():
+        if len(items) == 1:
+            g_node, g_sig = items[0]
+            out_nodes.append(g_node)
+            out_sigs.append(g_sig)
+        else:
+            parts = [n.label.rstrip("/") for n, _ in items]
+            group_label = "{" + ",".join(parts) + "}/"
+            if group_label in existing_labels or any(
+                n.label == group_label for n in out_nodes
+            ):
+                for g_node, g_sig in items:
+                    out_nodes.append(g_node)
+                    out_sigs.append(g_sig)
+            else:
+                first_node, first_sig = items[0]
+                out_nodes.append(
+                    RenderNode(
+                        label=group_label,
+                        files=first_node.files,
+                        children=first_node.children,
+                    )
+                )
+                out_sigs.append(first_sig)
+
+    return out_nodes, out_sigs
+
+
+def format_inline_filename(name: str) -> str:
+    if ", " in name or name != name.strip() or '"' in name:
+        return json.dumps(name)
+    return name
+
+
+def render_ai(
+    loose_files: list[str],
+    render_roots: list[RenderNode],
+    *,
+    indent_width: int,
+    one_per_line: bool,
+) -> list[str]:
+    lines: list[str] = []
+
+    if loose_files:
+        if one_per_line:
+            lines.extend(loose_files)
+        else:
+            lines.append(", ".join(format_inline_filename(f) for f in loose_files))
+
+    def walk(node: RenderNode, depth: int) -> None:
+        pad = " " * (depth * indent_width)
+        if one_per_line:
+            lines.append(f"{pad}{node.label}")
+            child_pad = " " * ((depth + 1) * indent_width)
+            for f in node.files:
+                lines.append(f"{child_pad}{f}")
+        else:
+            if node.files:
+                joined_files = ", ".join(format_inline_filename(f) for f in node.files)
+                lines.append(f"{pad}{node.label}: {joined_files}")
+            else:
+                lines.append(f"{pad}{node.label}")
+
+        for child in node.children:
+            walk(child, depth + 1)
+
+    for root_node in render_roots:
+        walk(root_node, 0)
+
+    return lines
+
+
+def render_pretty(
+    loose_files: list[str],
+    render_roots: list[RenderNode],
+    *,
+    use_color: bool,
+) -> list[str]:
+    lines: list[str] = []
+
+    def style_dir(text: str) -> str:
+        return f"\033[1;34m{text}\033[0m" if use_color else text
+
+    def style_branch(text: str) -> str:
+        return f"\033[2m{text}\033[0m" if use_color else text
+
+    def emit_children(node: RenderNode, prefix: str) -> None:
+        items: list[tuple[str, str | RenderNode]] = [("file", f) for f in node.files]
+        items.extend(("dir", child) for child in node.children)
+
+        total = len(items)
+        for idx, (kind, payload) in enumerate(items):
+            is_last = idx == total - 1
+            connector = "└── " if is_last else "├── "
+            next_prefix = prefix + ("    " if is_last else "│   ")
+
+            if kind == "file":
+                lines.append(f"{prefix}{style_branch(connector)}{payload}")
+            else:
+                child = payload  # type: ignore[assignment]
+                lines.append(f"{prefix}{style_branch(connector)}{style_dir(child.label)}")
+                emit_children(child, next_prefix)
+
+    if loose_files and not render_roots:
+        for idx, f in enumerate(loose_files):
+            connector = "└── " if idx == len(loose_files) - 1 else "├── "
+            lines.append(f"{style_branch(connector)}{f}")
+        return lines
+
+    if loose_files:
+        for f in loose_files:
+            lines.append(f)
+
+    for root_node in render_roots:
+        lines.append(style_dir(root_node.label))
+        emit_children(root_node, "")
+
+    return lines
+
+
+def should_use_color(mode: str) -> bool:
+    if mode == "always":
+        return True
+    if mode == "never":
+        return False
+    if os.environ.get("NO_COLOR"):
+        return False
+    return sys.stdout.isatty()
+
+
+def main() -> int:
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+    parser = argparse.ArgumentParser(
+        prog="lez-compact",
+        description="Compact `lez --json` output into a minimal tree for AI or humans.",
+    )
+    parser.add_argument(
+        "file",
+        nargs="?",
+        default="-",
+        help="Input JSON file (default: stdin).",
+    )
+    parser.add_argument(
+        "-p",
+        "--pretty",
+        action="store_true",
+        help="Print a compact Unicode tree for human consumption.",
+    )
+    parser.add_argument(
+        "-1",
+        "--one-per-line",
+        action="store_true",
+        help="Put one entry per line in AI mode instead of inline file lists.",
+    )
+    parser.add_argument(
+        "--no-collapse",
+        action="store_true",
+        help="Do not collapse single-child chains (a/b/) or group identical sibling dirs ({a,b}/).",
+    )
+    parser.add_argument(
+        "--indent",
+        type=int,
+        default=2,
+        help="Spaces per indent level in AI mode (default: 2).",
+    )
+    parser.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="Colorize --pretty output (default: auto).",
+    )
+    args = parser.parse_args()
+
+    try:
+        if args.file == "-":
+            raw = sys.stdin.read()
+        else:
+            with open(args.file, "r", encoding="utf-8") as fh:
+                raw = fh.read()
+    except OSError as exc:
+        print(f"lez-compact: {exc}", file=sys.stderr)
+        return 1
+
+    if not raw.strip():
+        return 0
+
+    try:
+        payloads = parse_json_payloads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"lez-compact: invalid JSON input: {exc}", file=sys.stderr)
+        return 1
+
+    collapse = not args.no_collapse
+    loose_files, roots = build_roots(payloads)
+    render_roots = build_render_tree(roots, collapse=collapse)
+    if collapse:
+        render_roots, _ = group_render_nodes(render_roots)
+
+    if args.pretty:
+        lines = render_pretty(
+            loose_files,
+            render_roots,
+            use_color=should_use_color(args.color),
+        )
+    else:
+        lines = render_ai(
+            loose_files,
+            render_roots,
+            indent_width=max(1, args.indent),
+            one_per_line=args.one_per_line,
+        )
+
+    if lines:
+        sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

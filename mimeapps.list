@@ -37,6 +37,8 @@ x-scheme-handler/net.thunderbird=userapp-Thunderbird-ISUAT3.desktop
 x-scheme-handler/antigravity=antigravity.desktop
 video/mp4=vlc.desktop
 x-scheme-handler/ton=org.telegram.desktop.desktop
+x-scheme-handler/sgnl=signal.desktop
+x-scheme-handler/signalcaptcha=signal.desktop
 
 [Added Associations]
 x-scheme-handler/mailto=userapp-Thunderbird-7XR9S3.desktop;thunderbird.desktop;
@@ -51,3 +53,5 @@ x-scheme-handler/net.thunderbird=userapp-Thunderbird-ISUAT3.desktop;
 video/mp4=vlc.desktop;
 x-scheme-handler/ton=org.telegram.desktop.desktop;
 x-scheme-handler/obsidian=md.obsidian.Obsidian.desktop;
+x-scheme-handler/sgnl=signal.desktop;
+x-scheme-handler/signalcaptcha=signal.desktop;

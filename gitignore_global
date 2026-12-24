@@ -88,3 +88,5 @@ result-*
 
 # ailib.py
 x.py
+
+.lean-spec-timings-and-last-failures
