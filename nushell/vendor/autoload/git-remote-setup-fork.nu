@@ -96,14 +96,14 @@ module _git_remote_setup_fork {
             return
         }
         let current_origin_url = ($origin_res.stdout | str trim)
-        let repo_name = ($current_origin_url | split row '/' | last | split row ':' | last | str replace -r '\.git$' '')
+        let repo_name = ($current_origin_url | str trim -r -c '/' | split row '/' | last | split row ':' | last | str replace -r '\.git$' '')
 
         print $"(ansi default_bold)👤 Detected User:(ansi reset) (ansi cyan)($my_gh_user)(ansi reset)"
         print $"(ansi default_bold)📦 Detected Repo:(ansi reset) (ansi green)($repo_name)(ansi reset)"
 
         # 3. Ensure the fork exists on GitHub
         log-step "🍴 Ensuring fork exists on GitHub..."
-        let fork_res = (do { gh repo fork --clone=false --remote=true } | complete)
+        let fork_res = (do { gh repo fork --clone=false --remote=false } | complete)
         if $fork_res.exit_code != 0 {
             log-warn "ℹ️  Fork already exists or check skipped."
         }
@@ -188,7 +188,7 @@ module _git_remote_setup_fork {
         }
 
         let origin = ($origin_res.stdout | str trim)
-        let reponame = ($origin | split row '/' | last | split row ':' | last | str replace -r '\.git$' '')
+        let reponame = ($origin | str trim -r -c '/' | split row '/' | last | split row ':' | last | str replace -r '\.git$' '')
         let url = $"git@github.com:($username)/($reponame).git"
 
         # 4. Construct URL and apply

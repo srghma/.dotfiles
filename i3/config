@@ -166,6 +166,7 @@ bindsym $mod+Ctrl+e  exec code
 # bindsym $mod+Shift+w exec qutebrowser
 # bindsym $mod+w       exec "rm -rfd $HOME/.config/google-chrome-beta/Default/GPUCache && $browser"
 bindsym $mod+w       exec --no-startup-id $browser
+bindsym $mod+Shift+w exec --no-startup-id "$HOME/.dotfiles/bin/rofi-chrome-account choose"
 # bindsym $mod+Shift+s exec $terminal -e joshuto
 bindsym $mod+s       exec nautilus
 bindsym $mod+p       exec --no-startup-id "copyq show"

@@ -8,7 +8,7 @@ nohup.*
 .stfolder
 .stversions
 .bash_hist
-.envrc
+# .envrc
 # spago.dhall
 # packages.dhall
 

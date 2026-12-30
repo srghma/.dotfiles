@@ -1,0 +1,1 @@
+/home/srghma/projects/mm0/vim/ftdetect/metamath-zero.vim

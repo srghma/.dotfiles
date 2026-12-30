@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOCAL_STATE="${XDG_CONFIG_HOME:-$HOME/.config}/google-chrome/Local State"
+CACHE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/rofi-chrome-accounts"
+
+refresh_cache() {
+  if [[ ! -f "$LOCAL_STATE" ]]; then
+    echo "Chrome Local State not found: $LOCAL_STATE" >&2
+    exit 1
+  fi
+
+  mkdir -p "$(dirname "$CACHE_FILE")"
+
+  jq -r '
+    .profile as $p |
+    (($p.profiles_order // []) + (($p.info_cache // {} | keys) - ($p.profiles_order // [])))[] as $dir |
+    $p.info_cache[$dir] |
+    select(. != null) |
+    [
+      $dir,
+      (
+        (.name // $dir) +
+        (if (.user_name // "") != "" then " (" + .user_name + ")" else "" end)
+      )
+    ] | @tsv
+  ' "$LOCAL_STATE" > "$CACHE_FILE"
+}
+
+choose_account() {
+  if [[ ! -s "$CACHE_FILE" ]]; then
+    refresh_cache
+  fi
+
+  mapfile -t entries < "$CACHE_FILE"
+  if [[ ${#entries[@]} -eq 0 ]]; then
+    echo "No Chrome profiles found." >&2
+    exit 1
+  fi
+
+  local labels=()
+  local line dir label
+  for line in "${entries[@]}"; do
+    IFS=$'\t' read -r dir label <<< "$line"
+    labels+=("$label")
+  done
+
+  local idx
+  if ! idx=$(printf '%s\n' "${labels[@]}" | rofi -dmenu -i -sort -sorting-method fzf -matching fuzzy -p "Chrome Profile" -format i); then
+    exit 0
+  fi
+
+  [[ -z "$idx" ]] && exit 0
+
+  IFS=$'\t' read -r dir _ <<< "${entries[$idx]}"
+  nohup google-chrome-stable --profile-directory="$dir" </dev/null >/dev/null 2>&1 &
+}
+
+case "${1:-choose}" in
+  refresh)
+    refresh_cache
+    ;;
+  choose)
+    choose_account
+    ;;
+  *)
+    echo "Usage: $(basename "$0") {choose|refresh}" >&2
+    exit 1
+    ;;
+esac

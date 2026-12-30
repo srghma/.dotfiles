@@ -189,7 +189,57 @@
     "workbench.secondarySideBar.defaultVisibility": "hidden",
     "workbench.startupEditor": "welcomePage",
     "highlight.regexes": {
-        // Color legend for Foundation library:
+        // =========================================================================
+        // CSLIB NOTATIONS (Higher priority than Foundation, styled in shades of red)
+        // =========================================================================
+        // [1] File: Cslib/Logic/InferenceSystem.lean
+        // Notations:
+        // - ⇓ : derivation judgment (infix `S ⇓ a` and prefix `⇓ a`)
+        // Shade: Crimson / Ruby (#FF2A6D)
+        "(⇓)": {
+            "filterLanguageRegex": "lean4",
+            "decorations": [
+                {
+                    "color": "#FF2A6D",
+                    "backgroundColor": "rgba(255, 42, 109, 0.22)",
+                    "fontWeight": "bold"
+                }
+            ]
+        },
+        // [2] File: Cslib/Foundations/Data/PFunctor/Basic.lean
+        // Notations:
+        // - y^ : monomial (`A y^ B`) and pure power (`y^ B`)
+        // Shade: Coral / Salmon Red (#FF7675)
+        "(\\by\\^)": {
+            "filterLanguageRegex": "lean4",
+            "decorations": [
+                {
+                    "color": "#FF7675",
+                    "backgroundColor": "rgba(255, 118, 117, 0.22)",
+                    "fontWeight": "bold"
+                }
+            ]
+        },
+        // [3] File: Cslib/Logic/Operators.lean (or Cslib/Logic/Basic.lean)
+        // Notations:
+        // - ⋀, ⋁          : finite conjunction / disjunction
+        // - Δ, ∇          : triangle and nabla modal similarity operators
+        // - d⟨, d[        : dynamic modalities (diamond `d⟨a⟩φ`, box `d[a]φ`)
+        // - ⊗             : tensor product (linear logic)
+        // - ∧, ∨, →, ↔, ¬ : scoped propositional connectives (HasAnd, HasOr, HasImp, HasIff, HasNot)
+        // (Note: Unimodal □ and ◇ are omitted here to preserve Foundation's violet rule)
+        // Shade: Scarlet / Bright Red (#FF4D4D)
+        "(⋀|⋁|Δ|∇|⊗|\\bd⟨|\\bd\\[|∨|∧|→|↔|¬)": {
+            "filterLanguageRegex": "lean4",
+            "decorations": [
+                {
+                    "color": "#FF4D4D",
+                    "backgroundColor": "rgba(255, 77, 77, 0.22)",
+                    "fontWeight": "bold"
+                }
+            ]
+        },
+        // Foundation library:
         // - Pink (#FF6EC7): 🡒, 🡘 (object-level implication / iff)
         // - Red (#FF5C5C): ∼ (negation)
         // - Cyan (#00E5FF): ⋏ (conjunction)

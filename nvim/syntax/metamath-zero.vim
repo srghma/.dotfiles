@@ -1,0 +1,1 @@
+/home/srghma/projects/mm0/vim/syntax/metamath-zero.vim

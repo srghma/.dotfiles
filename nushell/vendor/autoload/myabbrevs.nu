@@ -1,5 +1,8 @@
 # Custom Git aliases
 alias gaa = git add --all
+alias gs = git status
+alias n = nvim
+alias r = yazi
 
 export-env {
     let my_abbreviations = {
