@@ -13,39 +13,44 @@ def "nu-complete pj" [token: record, place: record] {
     let args = $place.command | skip 1
     let open_mode = ($place.index > 0) and (($args | first | default "") == "open")
 
+    let has_slash = ($prefix | str contains "/")
+    let parts = if $has_slash { $prefix | split row "/" } else { [] }
+    let parent = if $has_slash { $parts | drop | str join "/" } else { "" }
+    let name = if $has_slash { $parts | last } else { $prefix }
+
     # Find directories matching the current relative path
     let dirs = (
         $projects
         | each {|project|
-            let parts = ($prefix | split row "/")
-            let has_slash = ($prefix | str contains "/")
-
-            let parent = if $has_slash {
-                $parts | drop | str join "/"
-            } else {
-                ""
-            }
-
-            let name = if $has_slash {
-                $parts | last
-            } else {
-                $prefix
-            }
-
             let search = if ($parent | is-empty) {
                 $project
             } else {
                 $project | path join $parent
             }
 
-            glob ($search | path join $"($name)*")
-            | where {|path| ($path | path type) == "dir"}
-            | where {|path| not (($path | path basename) | str starts-with ".")}
-            | each {|path| $path | path relative-to $project}
+            if ($search | path exists) {
+                try { ls --short-names $search } catch { [] }
+                | where {|it|
+                    not ($it.name | str starts-with ".") and ($it.name | str starts-with $name)
+                }
+                | where {|it|
+                    ($it.type == "dir") or (
+                        ($it.type == "symlink") and (($search | path join $it.name | path type) == "dir")
+                    )
+                }
+                | each {|it|
+                    if ($parent | is-empty) {
+                        $it.name
+                    } else {
+                        $"($parent)/($it.name)"
+                    }
+                }
+            } else {
+                []
+            }
         }
         | flatten
         | uniq
-        | where {|dir| $dir | str starts-with $prefix}
     )
 
     if $open_mode {
